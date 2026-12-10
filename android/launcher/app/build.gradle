@@ -1,0 +1,145 @@
+plugins {
+    alias(libs.plugins.android.application)
+}
+
+// v0.1.0 -> "0.1.0"; anything that is not a tag -> "dev", so a local build says so rather
+// than quietly claiming to be a release. versionCode is DERIVED - major*10000 + minor*100 +
+// patch - because Android refuses a downgrade and a hand-kept number drifts. dev gets 1:
+// valid, and below any release.
+// GITVERSE_REF_NAME first, GITHUB_REF_NAME after it: the fork builds on GitVerse now, and
+// their runner still sets the GitHub-shaped name for compatibility.
+def re3Version = {
+    def t = System.getenv("GITVERSE_REF_NAME") ?: System.getenv("GITHUB_REF_NAME")
+    (t != null && t ==~ /v\d+\.\d+\.\d+/) ? t.substring(1) : "dev"
+}()
+
+// Which ABIs the native side is built for. Both by default; CI asks for one at a time with
+// -Pre3Abi=arm64-v8a, because a job there is killed at fifteen minutes and two
+// architectures do not fit into them. One APK per architecture is then what ships.
+def re3Abis = (project.findProperty('re3Abi') ?: 'armeabi-v7a,arm64-v8a')
+        .toString().split(',').collect { it.trim() }
+def re3VersionCode = {
+    if (re3Version == "dev") return 1
+    def p = re3Version.tokenize('.')
+    p[0].toInteger() * 10000 + p[1].toInteger() * 100 + p[2].toInteger()
+}()
+
+android {
+
+    namespace 'com.re3.game'
+    compileSdk 35
+    ndkVersion '30.0.15729638'
+
+    defaultConfig {
+        applicationId "com.re3.game"
+        minSdk 26
+        targetSdk 35
+        // The TAG is the version and the only place it lives - see the top of this file.
+        versionCode re3VersionCode
+        versionName "re3-${re3Version}"
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters.clear()
+            abiFilters.addAll(re3Abis)
+        }
+
+        // -Pre3Vulkan builds the Vulkan backend instead of GLES3, as reVC's -PrevcVulkan
+        // does. It lives in defaultConfig so both build types inherit it: a build type's
+        // own arguments() call REPLACES its list rather than adding to it.
+        if (project.hasProperty('re3Vulkan')) {
+            externalNativeBuild { cmake { arguments '-DLIBRW_PLATFORM=VULKAN' } }
+        }
+    }
+
+    // The release key comes from CI, never from the repository - see reVC's build.gradle
+    // for why a fixed key matters: a runner has no ~/.android/debug.keystore and makes a
+    // fresh one every run, so consecutive releases could not be installed over each other.
+    // A local build has no secret and falls back to the debug key, which is right: local
+    // builds are for testing and personal use.
+    signingConfigs {
+        re3 {
+            def ks = System.getenv("RE3_KEYSTORE")
+            if (ks != null && file(ks).exists()) {
+                storeFile file(ks)
+                storePassword System.getenv("RE3_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("RE3_KEY_ALIAS")
+                keyPassword System.getenv("RE3_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig System.getenv("RE3_KEYSTORE") ? signingConfigs.re3 : signingConfigs.debug
+
+            externalNativeBuild {
+                cmake {
+                    cppFlags '-O3', '-fvisibility=hidden'
+                }
+            }
+
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            jniDebuggable false
+
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+
+        debug {
+            signingConfig signingConfigs.debug
+
+            externalNativeBuild {
+                cmake {
+                    cppFlags '-g', '-DDEBUG'
+                }
+            }
+
+            debuggable true
+            minifyEnabled false
+            jniDebuggable true
+        }
+    }
+
+    packagingOptions {
+        // matches android:extractNativeLibs="true" — SDL2 needs its .so on the filesystem
+        jniLibs.useLegacyPackaging true
+        jniLibs.excludes += ['META-INF/*']
+        resources.excludes += ['META-INF/*']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file('CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDir 'jniLibs'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(dir: "libs", include: ["*.jar"])
+
+    implementation libs.appcompat
+    implementation libs.material
+    implementation libs.constraintlayout
+    testImplementation libs.junit
+    androidTestImplementation libs.ext.junit
+    androidTestImplementation libs.espresso.core
+}

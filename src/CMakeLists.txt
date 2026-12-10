@@ -1,0 +1,238 @@
+find_package(Threads REQUIRED)
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+
+file(GLOB_RECURSE ${PROJECT}_SOURCES "*.cpp" "*.h" "*.rc")
+# The premake build's prebuild step writes its own extras/GitSHA1.cpp into the
+# source tree (gitignored, but the glob does not care); this build generates
+# one in the binary dir below, and the pair collides in ninja as two rules for
+# one object. Drop the source-tree one if a premake build has left it behind.
+list(REMOVE_ITEM ${PROJECT}_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/extras/GitSHA1.cpp")
+
+function(header_directories RETURN_LIST)
+    file(GLOB_RECURSE ALL_SRCS *.h *.cpp *.c)
+    set(RELDIRS)
+    foreach(SRC ${ALL_SRCS})
+        file(RELATIVE_PATH RELSRC "${CMAKE_CURRENT_SOURCE_DIR}" "${SRC}")
+        get_filename_component(RELDIR "${RELSRC}" DIRECTORY)
+        list(APPEND RELDIRS ${RELDIR})
+    endforeach()
+    list(REMOVE_DUPLICATES RELDIRS)
+    set(${RETURN_LIST} ${RELDIRS} PARENT_SCOPE)
+endfunction()
+
+header_directories(${PROJECT}_INCLUDES)
+
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/extras/GitSHA1.cpp.in" "${CMAKE_CURRENT_BINARY_DIR}/extras/GitSHA1.cpp" @ONLY)
+list(APPEND ${PROJECT}_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/extras/GitSHA1.cpp")
+
+if(ANDROID)
+    # the APK loads this through System.loadLibrary, there is no exe entry point
+    add_library(${EXECUTABLE} SHARED ${${PROJECT}_SOURCES})
+else()
+    add_executable(${EXECUTABLE} WIN32 ${${PROJECT}_SOURCES})
+endif()
+
+target_link_libraries(${EXECUTABLE} PRIVATE
+    librw::librw
+    Threads::Threads
+)
+
+if(ANDROID)
+    target_link_libraries(${EXECUTABLE} PRIVATE
+        log
+        GLESv3
+        OpenSLES
+    )
+endif()
+
+target_include_directories(${EXECUTABLE}
+    PRIVATE
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
+        $<BUILD_INTERFACE:${${PROJECT}_INCLUDES}>
+)
+
+target_compile_definitions(${EXECUTABLE}
+    PRIVATE
+        $<IF:$<CONFIG:DEBUG>,DEBUG,NDEBUG>
+        LIBRW
+        CMAKE_NO_AUTOLINK
+)
+
+if(LIBRW_PLATFORM_D3D9)
+    target_compile_definitions(${EXECUTABLE}
+        PUBLIC
+            USE_D3D9
+    )
+endif()
+
+if(ANDROID)
+    target_compile_definitions(${EXECUTABLE} PRIVATE
+        ANDROID
+        "RW_${LIBRW_PLATFORM}"
+        LIBRW_SDL2
+        AUDIO_OAL
+        USE_OUR_VERSIONING
+    )
+else()
+    target_compile_definitions(${EXECUTABLE} PRIVATE CMAKE_BUILD)
+    target_compile_definitions(${EXECUTABLE} PRIVATE USE_OUR_VERSIONING)
+endif()
+
+if(${PROJECT}_AUDIO STREQUAL "OAL")
+    if(NOT TARGET OpenAL::OpenAL)
+        find_package(OpenAL REQUIRED)
+    endif()
+    if(TARGET OpenAL::OpenAL)
+        target_link_libraries(${EXECUTABLE} PRIVATE OpenAL::OpenAL)
+    else()
+        target_include_directories(${EXECUTABLE} PRIVATE ${OPENAL_INCLUDE_DIR})
+        target_link_libraries(${EXECUTABLE} PRIVATE ${OPENAL_LIBRARY})
+        target_compile_definitions(${EXECUTABLE} PRIVATE ${OPENAL_DEFINITIONS})
+    endif()
+    target_compile_definitions(${EXECUTABLE} PRIVATE AUDIO_OAL)
+    if(NINTENDO_SWITCH)
+        # devkitPro ships openal-soft with only its SDL2 backend, and a static library does
+        # not carry its own dependencies: the link fails on SDL_OpenAudioDevice and friends
+        # from inside alc/backends/sdl2.cpp. Nothing else here pulls SDL2 in - librw is asked
+        # for GL3 - so name it after OpenAL, which is the order the linker wants. Same fix as
+        # reVC, where it turned the devkitA64 job green.
+        find_package(SDL2 REQUIRED)
+        if(TARGET SDL2::SDL2)
+            target_link_libraries(${EXECUTABLE} PRIVATE SDL2::SDL2)
+        else()
+            target_link_libraries(${EXECUTABLE} PRIVATE ${SDL2_LIBRARIES})
+        endif()
+    endif()
+elseif(${PROJECT}_AUDIO STREQUAL "MSS")
+    find_package(MilesSDK REQUIRED)
+    target_compile_definitions(${EXECUTABLE} PRIVATE AUDIO_MSS)
+    target_link_libraries(${EXECUTABLE} PRIVATE MilesSDK::MilesSDK)
+endif()
+
+if(NOT TARGET MPG123::libmpg123)
+    find_package(mpg123 REQUIRED)
+endif()
+target_link_libraries(${EXECUTABLE} PRIVATE
+    MPG123::libmpg123
+)
+if(${PROJECT}_WITH_OPUS)
+    find_package(opusfile REQUIRED)
+    target_link_libraries(${EXECUTABLE} PRIVATE
+        opusfile::opusfile
+    )
+    target_compile_definitions(${EXECUTABLE} PRIVATE AUDIO_OPUS)
+endif()
+if(${PROJECT}_WITH_LIBSNDFILE)
+    find_package(SndFile REQUIRED)
+    target_link_libraries(${EXECUTABLE} PRIVATE
+        SndFile::SndFile
+    )
+    target_compile_definitions(${EXECUTABLE} PRIVATE AUDIO_OAL_USE_SNDFILE)
+endif()
+
+target_compile_definitions(${EXECUTABLE} PRIVATE )
+
+option(${PROJECT}_WITH_SANITIZERS "Use UB sanitizers (better crash log)" OFF)
+option(${PROJECT}_WITH_ASAN "Use Address sanitizer (better crash log)" OFF)
+
+if(${PROJECT}_WITH_SANITIZERS)
+    target_compile_options(${EXECUTABLE} PUBLIC
+            -fsanitize=undefined,float-divide-by-zero,integer,implicit-conversion,implicit-integer-truncation,implicit-integer-arithmetic-value-change,local-bounds,nullability
+            -g3 -fno-omit-frame-pointer)
+    target_link_options(${EXECUTABLE} PUBLIC -fsanitize=undefined,float-divide-by-zero,integer,implicit-conversion,implicit-integer-truncation,implicit-integer-arithmetic-value-change,local-bounds,nullability)
+endif()
+
+if(${PROJECT}_WITH_ASAN)
+    target_compile_options(${EXECUTABLE} PUBLIC -fsanitize=address -g3 -fno-omit-frame-pointer)
+    target_link_options(${EXECUTABLE} PUBLIC -fsanitize=address)
+endif()
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+    if(ANDROID)
+        target_compile_options(${EXECUTABLE}
+            PRIVATE
+                -pthread
+                -fno-strict-aliasing
+                -fexceptions
+                -faligned-new
+                # clang on the NDK is far noisier about the reversed code than the desktop
+                # compilers are - some 5000 warnings, none of them about anything this port
+                # may touch. Silence the categories that only the reconstruction produces, so
+                # that a warning in the port's own files is still visible in the build log.
+                -Wno-reorder
+                -Wno-unknown-pragmas
+                -Wno-missing-braces
+                -Wno-unused-private-field
+                -Wno-unused-function
+                -Wno-unused-but-set-variable
+                -Wno-unused-value
+                -Wno-unused-command-line-argument
+        )
+        # Google Play requires 16KB-aligned shared objects on Android 15+
+        target_link_options(${EXECUTABLE} PRIVATE
+            -Wl,-z,max-page-size=16384
+        )
+    endif()
+    target_compile_options(${EXECUTABLE}
+        PRIVATE
+            "-Wall"
+    )
+    if (NOT LIBRW_PLATFORM_PS2 AND NOT ANDROID)
+        target_compile_options(${EXECUTABLE}
+            PRIVATE
+                -Wextra
+                -Wdouble-promotion
+                -Wpedantic
+        )
+    endif()
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    target_compile_options(${EXECUTABLE}
+        PUBLIC
+            /Zc:sizedDealloc-
+    )
+endif()
+
+if(NINTENDO_SWITCH)
+    set(${PROJECT}_C_CXX_EXTENSIONS ON)
+else()
+    set(${PROJECT}_C_CXX_EXTENSIONS OFF)
+endif()
+
+if(LIBRW_PLATFORM_GL3 AND LIBRW_GL3_GFXLIB STREQUAL "GLFW")
+	include(CheckSymbolExists)
+
+	set(CMAKE_REQUIRED_LIBRARIES glfw)
+	set(CMAKE_REQUIRED_DEFINITIONS -DGLFW_EXPOSE_NATIVE_X11)
+	check_symbol_exists(glfwGetX11Display "GLFW/glfw3.h;GLFW/glfw3native.h" GLFW_HAS_X11)
+	unset(CMAKE_REQUIRED_DEFINITIONS)
+	unset(CMAKE_REQUIRED_LIBRARIES)
+
+	if (GLFW_HAS_X11)
+		find_package(X11 REQUIRED)
+		target_link_libraries(${EXECUTABLE} PRIVATE X11::X11)
+		target_compile_definitions(${EXECUTABLE} PRIVATE GET_KEYBOARD_INPUT_FROM_X11)
+	endif (GLFW_HAS_X11)
+endif()
+
+set_target_properties(${EXECUTABLE}
+    PROPERTIES
+        C_STANDARD 11
+        C_EXTENSIONS ${${PROJECT}_C_CXX_EXTENSIONS}
+        C_STANDARD_REQUIRED ON
+        CXX_STANDARD 11
+        CXX_EXTENSIONS ${${PROJECT}_C_CXX_EXTENSIONS}
+        CXX_STANDARD_REQUIRED ON
+)
+
+if(${PROJECT}_INSTALL)
+    install(
+        TARGETS ${EXECUTABLE}
+        EXPORT ${EXECUTABLE}-targets
+        RUNTIME DESTINATION "."
+    )
+    if(MSVC)
+        install(FILES $<TARGET_PDB_FILE:${EXECUTABLE}> DESTINATION "." OPTIONAL)
+    endif()
+endif()
+
+re3_platform_target(${EXECUTABLE} INSTALL)

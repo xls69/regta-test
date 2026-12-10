@@ -1,0 +1,80 @@
+#ifndef __GTA_SAVEBUF_H__
+#define __GTA_SAVEBUF_H__
+
+#ifdef VALIDATE_SAVE_SIZE
+extern int32 _saveBufCount;
+#define INITSAVEBUF _saveBufCount = 0;
+#define VALIDATESAVEBUF(b) assert(_saveBufCount == b);
+#else
+#define INITSAVEBUF
+#define VALIDATESAVEBUF(b)
+#endif
+
+inline void
+SkipSaveBuf(uint8 *&buf, int32 skip)
+{
+	buf += skip;
+#ifdef VALIDATE_SAVE_SIZE
+	_saveBufCount += skip;
+#endif
+}
+
+// The buffer is packed, so a value can start at any byte, and it is copied with memcpy. On the
+// Xbox 360 a float load or store at an address not aligned to 4 raises a datatype misalignment
+// (80000002): reVC's mission replay save crashed on a vehicle's position, which follows a 2-byte
+// model index. The XDK compiler turns these memcpy calls into integer moves. Xenia does not enforce it.
+template <typename T>
+inline void
+ReadSaveBuf(T* out, uint8 *&buf)
+{
+	memcpy(out, buf, sizeof(T));
+	SkipSaveBuf(buf, sizeof(T));
+}
+
+template <typename T>
+inline T *
+WriteSaveBuf(uint8 *&buf, const T &value)
+{
+	T *p = (T *)buf;
+	memcpy(p, &value, sizeof(T));
+	SkipSaveBuf(buf, sizeof(T));
+	return p;
+}
+
+#ifdef COMPATIBLE_SAVES
+inline void
+ZeroSaveBuf(uint8 *&buf, uint32 length)
+{
+	memset(buf, 0, length);
+	SkipSaveBuf(buf, length);
+}
+#endif
+
+#define SAVE_HEADER_SIZE (4 * sizeof(char) + sizeof(uint32))
+
+#define WriteSaveHeader(buf, a, b, c, d, size) \
+	WriteSaveBuf(buf, a); \
+	WriteSaveBuf(buf, b); \
+	WriteSaveBuf(buf, c); \
+	WriteSaveBuf(buf, d); \
+	WriteSaveBuf(buf, (uint32)(size));
+
+#ifdef VALIDATE_SAVE_SIZE
+#define CheckSaveHeader(buf, a, b, c, d, size) do { \
+	char _c; uint32 _size;\
+	ReadSaveBuf(&_c, buf);\
+	assert(_c == a);\
+	ReadSaveBuf(&_c, buf);\
+	assert(_c == b);\
+	ReadSaveBuf(&_c, buf);\
+	assert(_c == c);\
+	ReadSaveBuf(&_c, buf);\
+	assert(_c == d);\
+	ReadSaveBuf(&_size, buf);\
+	assert(_size == size);\
+	} while(0)
+#else
+#define CheckSaveHeader(buf, a, b, c, d, size) SkipSaveBuf(buf, 8);
+#endif
+
+#endif // __GTA_SAVEBUF_H__
