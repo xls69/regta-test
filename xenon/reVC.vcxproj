@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  reVC for Xbox 360 (Xenon), XDK 21256.3 toolset (VS2010).
+  Retail libraries in both configurations, so the same XEX runs in Xenia (no xbdm check) and on the RGH3.
+  Release is the development build: reVC.log, the dev switches, asserts that stop the title.
+  Master is the one to hand out: MASTER (and so FINAL), none of that. librw builds the same in both.
+  Build from the Linux host with ~/src/xbox-dev/tools/xbuild [master].
+-->
+<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|Xbox 360">
+      <Configuration>Release</Configuration>
+      <Platform>Xbox 360</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Master|Xbox 360">
+      <Configuration>Master</Configuration>
+      <Platform>Xbox 360</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{9E8D7C6B-5A4F-4E3D-8C2B-1A0F9E8D7C6B}</ProjectGuid>
+    <Keyword>Xbox360Proj</Keyword>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>2010-01</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(MSBuildProjectDirectory)\..\build\xenon\$(Configuration)\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\..\build\xenon\$(Configuration)\obj\</IntDir>
+    <ImageXexOutput>$(OutDir)default.xex</ImageXexOutput>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <!-- include\ first: stand-ins for Win32 headers the XDK does not ship (windows.h, xinput.h). -->
+      <!-- $(IntDir). for "xenonshaders/*.h", written by the XenonShaders target below. -->
+      <AdditionalIncludeDirectories>$(IntDir).;include;..\src;..\src\animation;..\src\audio;..\src\buildings;..\src\collision;..\src\control;..\src\core;..\src\entities;..\src\extras;..\src\fakerw;..\src\math;..\src\modelinfo;..\src\objects;..\src\peds;..\src\renderer;..\src\rw;..\src\save;..\src\skel;..\src\skel\win;..\src\text;..\src\vehicles;..\src\weapons;..\vendor\webdav;..\vendor\webdav\core;..\..\librw</AdditionalIncludeDirectories>
+      <WarningLevel>Level3</WarningLevel>
+      <DisableSpecificWarnings>4244;4800;4996</DisableSpecificWarnings>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <!-- Flat on purpose: a per-directory object path splits ClCompile into one cl batch per
+           directory, and MSBuild stops at the first failing batch. Source basenames are unique. -->
+      <ObjectFileName>$(IntDir)</ObjectFileName>
+      <Optimization>Full</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <StringPooling>true</StringPooling>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <!-- REVC_NO_DEVTOOLS: the env-var test harness has nothing to hook into on a console. -->
+      <!-- AUDIO_XAUDIO2: src/audio/sampman_xaudio2.cpp instead of sampman_null.cpp. -->
+      <!-- GameDefines: what xbuild adds for a variant of the game, RUSSIAN_VOICE for XGAME=reVC-rus. -->
+      <PreprocessorDefinitions>NDEBUG;_XBOX;BIGENDIAN;LIBRW;RW_D3D9;USE_OUR_VERSIONING;REVC_NO_DEVTOOLS;AUDIO_XAUDIO2;$(GameDefines)</PreprocessorDefinitions>
+      <ForcedIncludeFiles>$(MSBuildProjectDirectory)\..\..\librw\xenon\xenon_crt.h</ForcedIncludeFiles>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <SetChecksum>true</SetChecksum>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalDependencies>xapilib.lib;d3d9.lib;d3dx9.lib;xgraphics.lib;xaudio2.lib;xmcore.lib;xnet.lib;xboxkrnl.lib</AdditionalDependencies>
+      <!-- Pad.cpp, re3.cpp and MenuScreensCustom.cpp ask for it with #pragma comment(lib); on the 360 XInput is part of xapilib. -->
+      <IgnoreSpecificDefaultLibraries>Xinput9_1_0.lib</IgnoreSpecificDefaultLibraries>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Master'">
+    <ClCompile>
+      <PreprocessorDefinitions>MASTER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <!-- Not built: ragdoll (Jolt, out of scope), audio/oal and audio/eax, skel/glfw, skel/sdl2 and skel/win. skel/xenon is the platform layer. -->
+    <ClCompile Include="..\src\*.cpp;..\src\animation\*.cpp;..\src\audio\*.cpp;..\src\buildings\*.cpp;..\src\collision\*.cpp;..\src\control\*.cpp;..\src\core\*.cpp;..\src\entities\*.cpp;..\src\extras\*.cpp;..\src\fakerw\*.cpp;..\src\math\*.cpp;..\src\modelinfo\*.cpp;..\src\objects\*.cpp;..\src\peds\*.cpp;..\src\renderer\*.cpp;..\src\rw\*.cpp;..\src\save\*.cpp;..\src\skel\*.cpp;..\src\skel\xenon\*.cpp;..\src\text\*.cpp;..\src\vehicles\*.cpp;..\src\weapons\*.cpp" />
+  </ItemGroup>
+  <!-- The WebDAV server (vendor/webdav, carried over from webdav-xenon): the development build
+       serves its own directory on port 80 so a build can be replaced and the log read while the
+       game runs. Release ONLY - the build that gets handed out has no listening socket and none
+       of this code. -->
+  <ItemGroup Condition="'$(Configuration)'!='Master'">
+    <ClCompile Include="..\vendor\webdav\webdav_xenon.cpp;..\vendor\webdav\core\*.cpp;..\vendor\webdav\xbox\*.cpp">
+      <!-- Prefixed, because every object lands in one directory and the server has files whose
+           names the game also uses (core/events.cpp against src/skel/events.cpp). Without this
+           the second one compiled overwrites the first and its symbols vanish from the link. -->
+      <ObjectFileName>$(IntDir)webdav_%(Filename).obj</ObjectFileName>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\librw\xenon\librw.vcxproj">
+      <Project>{6B3D2F1A-4C5E-4D7F-9A1B-2C3D4E5F6A7B}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- The Neo pipelines' and the colour filter's shaders, compiled for Xenon by the XDK's fxc on every build, the way
+       librw.vcxproj does its own: the .inc files under src/extras/shaders/obj hold PC bytecode.
+       Names follow /Vn, which is what VS_NAME and PS_NAME in custompipes_d3d9.cpp (and postfx.cpp) expect. -->
+  <ItemGroup>
+    <XenonShader Include="neoVehicle_VS"><Source>neoVehicle_VS.hlsl</Source><Args>/T vs_2_0 /Vn g_vs20_main</Args></XenonShader>
+    <XenonShader Include="neoVehicle_PS"><Source>neoVehicle_PS.hlsl</Source><Args>/T ps_2_0 /Vn g_ps20_main</Args></XenonShader>
+    <XenonShader Include="default_UV2_VS"><Source>default_UV2_VS.hlsl</Source><Args>/T vs_2_0 /Vn g_vs20_main</Args></XenonShader>
+    <XenonShader Include="neoWorldVC_PS"><Source>neoWorldVC_PS.hlsl</Source><Args>/T ps_2_0 /Vn g_ps20_main</Args></XenonShader>
+    <XenonShader Include="neoGloss_VS"><Source>neoGloss_VS.hlsl</Source><Args>/T vs_2_0 /Vn g_vs20_main</Args></XenonShader>
+    <XenonShader Include="neoGloss_PS"><Source>neoGloss_PS.hlsl</Source><Args>/T ps_2_0 /Vn g_ps20_main</Args></XenonShader>
+    <XenonShader Include="neoRim_VS"><Source>neoRim_VS.hlsl</Source><Args>/T vs_2_0 /Vn g_vs20_main</Args></XenonShader>
+    <XenonShader Include="neoRimSkin_VS"><Source>neoRimSkin_VS.hlsl</Source><Args>/T vs_2_0 /Vn g_vs20_main</Args></XenonShader>
+    <XenonShader Include="colourfilterVC_PS"><Source>colourfilterVC_PS.hlsl</Source><Args>/T ps_2_0 /Vn g_ps20_main</Args></XenonShader>
+    <XenonShader Include="contrastPS"><Source>contrastPS.hlsl</Source><Args>/T ps_2_0 /Vn g_ps20_main</Args></XenonShader>
+    <XenonShader Include="im2d_UV2_VS"><Source>im2d_UV2_VS.hlsl</Source><Args>/T vs_2_0 /Vn g_vs20_main</Args></XenonShader>
+    <XenonShader Include="screenDroplet_PS"><Source>screenDroplet_PS.hlsl</Source><Args>/T ps_2_0 /Vn g_ps20_main</Args></XenonShader>
+  </ItemGroup>
+  <Target Name="XenonShaders" BeforeTargets="ClCompile">
+    <MakeDir Directories="$(IntDir)xenonshaders" />
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\src\extras\shaders"
+          Command="&quot;$(XEDK)\bin\win32\fxc.exe&quot; /nologo %(XenonShader.Args) /Fh &quot;$(IntDir)xenonshaders\%(XenonShader.Identity).h&quot; %(XenonShader.Source)" />
+  </Target>
+</Project>

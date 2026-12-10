@@ -1,0 +1,2 @@
+minimp3 (https://github.com/lieff/minimp3), commit ea99364, CC0 1.0.
+Used by src/audio/sampman_xaudio2.cpp on the Xbox 360, where vendor/mpg123 (binaries only) cannot be built.
